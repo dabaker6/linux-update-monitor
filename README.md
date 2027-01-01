@@ -13,11 +13,21 @@
     - checks for updates
     - if updates available the database is updated
     - updates are collated and sent to pushover for notification
-- Move python file to local executables and make executable
+- Code layout: `update_monitor.py` is the entry point; the logic lives in the `umon/` package (see below)
+- Move the script and the `umon/` folder to local executables and make executable
 - **Note for docker:** if the tag is pinned to a specific version, the docker check will not flag any changes, as this is a digest check, so for specific releases the digest *shouldn't* change. If the latest tag is used then the digest will change when a new version is released and this will flag and be notified. For pinned images the github repo should be checked.
 ```bash
-sudo mv update_monitor.py /usr/local/bin/ && sudo chmod +x /usr/local/bin/update_monitor.py
+sudo cp -r update_monitor.py umon /usr/local/bin/ && sudo chmod +x /usr/local/bin/update_monitor.py
 ```
+
+### Architecture (SOLID layout)
+- `umon/monitors/` - **what** is watched. Each monitor implements `Monitor` (`name`, `from_config`, `is_available`, `check`) and returns `Finding`s. Included: `apt`, `dnf` (Fedora/RHEL, not yet run on a real host), `system` (reboot pending), `github`, `docker`.
+- `umon/notifiers/` - **how** the user is told. Each notifier implements `Notifier` (`from_config`, `send`). Included: `pushover`.
+- `umon/storage/` - **where** findings are kept. `UpdateStore` is the database interface; `sqlite` is the default backend. Every monitor's findings go into the same store, keyed by monitor name. Select the backend with `database = sqlite` in `[general]`; the SQLite file is set by `db_path`.
+- `umon/service.py` - runs the selected monitors, stores results, sends notifications. It depends only on the interfaces.
+- `umon/app.py` - the only place that maps config to concrete implementations. Registries live in `umon/monitors/__init__.py` and `umon/notifiers/__init__.py`.
+
+To add a monitor, notifier or database: write a subclass, add it to its registry, and select it in the config. Nothing else changes. A new database backend should pass the shared contract tests in `tests/test_storage.py`.
 
 ### conf file
 - See repo
@@ -25,6 +35,9 @@ sudo mv update_monitor.py /usr/local/bin/ && sudo chmod +x /usr/local/bin/update
 - Pushover user_key
 - Each source of update then has it's own app token, so different updates will show a different icon, also each source has it's own config
 - renotify section to set number of days before notification is resent
+- `[general] monitors = apt, system, docker` chooses which monitors run (default: all registered). A monitor listed here still does not run if its section sets `enabled = false`.
+- `[general] notifier = pushover` chooses the notification provider (default: pushover)
+- Each monitor's section may set its own `app_token` for pushover (e.g. `[apt] app_token`)
 - Move conf file to system wide configs and only allow admin to read
 ```bash
 sudo mv update-monitor.conf /etc/ && sudo chmod 600 /etc/update-monitor.conf
